@@ -1,115 +1,100 @@
 # BIM Compliance Intelligence System
 
-> **RAG-Enabled Compliance Analysis for Building Information Models**
+**RAG-enabled compliance analysis for Building Information Models**
 
-A deterministic compliance intelligence system that parses IFC models, product data sheets, building regulations, and project requirements — then uses Retrieval-Augmented Generation (RAG) to answer compliance questions with verifiable, auditable reasoning.
+![Python](https://img.shields.io/badge/Python-3.9%2B-blue)
+![API](https://img.shields.io/badge/API-FastAPI-009688)
+![Vector Store](https://img.shields.io/badge/Vector%20Store-FAISS-orange)
+![Use](https://img.shields.io/badge/Use-Academic%20%26%20Research-lightgrey)
 
----
+This system parses IFC models, product data sheets, process documents, building regulations and project requirements. A deterministic rule engine decides compliance, and Retrieval-Augmented Generation (RAG) answers plain-language questions with traceable, auditable reasoning.
 
-## 🏗️ What Problem Does This Solve?
+## Contents
 
-In real BIM workflows, compliance information lives in disconnected silos:
+- [Overview](#overview)
+- [Design Principles](#design-principles)
+- [Architecture](#architecture)
+- [Data Layers](#data-layers)
+- [Compliance Engine](#compliance-engine)
+- [RAG Pipeline](#rag-pipeline)
+- [Getting Started](#getting-started)
+- [Usage](#usage)
+- [API Reference](#api-reference)
+- [Project Structure](#project-structure)
+- [Technology Stack](#technology-stack)
+- [Project Status](#project-status)
+- [License](#license)
 
-| Source | Format | Used For |
+## Overview
+
+In BIM workflows, compliance information is spread across disconnected sources:
+
+| Source | Format | Purpose |
 |---|---|---|
-| Geometry | `.ifc` files | What is actually built |
-| Product specs | Excel / PDF | Material properties & fire ratings |
-| Process docs | PDF | Construction procedures |
-| Regulations | PDF (Building codes) | Legal compliance thresholds |
-| Requirements | Excel | Project-specific standards |
+| Geometry | IFC | What is actually built |
+| Product specifications | Excel / PDF | Material properties and fire ratings |
+| Process documents | PDF / Excel | Construction procedures |
+| Regulations | PDF | Legal compliance thresholds |
+| Project requirements | Excel / PDF | Project-specific standards |
 
-This system **unifies all five layers** into a single, explainable pipeline — enabling engineers to ask plain-language questions and receive answers grounded in deterministic compliance logic, not LLM hallucination.
+The system unifies these five layers into one explainable pipeline.
 
----
+**Intended users:** BIM engineers, fire safety reviewers, compliance teams and digital construction teams.
 
-## ✨ Key Design Principles
+## Design Principles
 
-- **Deterministic before generative** — compliance verdicts are rule-based and auditable; LLMs are only used for *explanation*
-- **Explainability by design** — every answer cites a source layer (L1–L5)
-- **Privacy-first** — runs fully locally; no data leaves your machine
-- **Engineering-grade correctness** — built for BIM engineers, not chatbot users
+- **Deterministic before generative.** Verdicts are rule-based. The LLM is used only for explanation.
+- **Explainable by design.** Answers cite their source layer (L1–L5).
+- **Local-first.** Parsing, rule evaluation and vector search run on your machine. If you enable a hosted LLM (Groq or Gemini), the question and retrieved context are sent to that provider.
+- **Built for engineering use.** Missing data is reported explicitly as `MISSING_PROPERTY`.
 
----
+## Architecture
 
-## 🏛️ Architecture
+```mermaid
+flowchart TD
+    A["Data ingestion<br/>L1 IFC · L2 Product · L3 Process · L4 Regulations · L5 Requirements"]
+    B["Deterministic compliance engine<br/>compliance_inference.json"]
+    C["Unified FAISS vector store"]
+    Q["User question"]
+    R["Query router<br/>(intent detection)"]
+    S["Structured responder<br/>(anti-hallucination)"]
+    L["Optional LLM layer<br/>(explanation only)"]
+    O["Engineer-readable answer"]
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                    DATA INGESTION                        │
-│  L1 IFC   │  L2 Product  │  L3 Process  │  L4 Regs  │  L5 Req  │
-└────────────────────────┬────────────────────────────────┘
-                         │ Parsed → JSON records
-                         ▼
-┌─────────────────────────────────────────────────────────┐
-│              COMPLIANCE ENGINE (Deterministic)          │
-│   Matches L1 elements → L4 regulations → Flags issues  │
-│   Output: compliance_inference.json                     │
-└────────────────────────┬────────────────────────────────┘
-                         │ All records + compliance results
-                         ▼
-┌─────────────────────────────────────────────────────────┐
-│             UNIFIED VECTOR STORE (FAISS)                │
-│   Chunked text embeddings for semantic retrieval         │
-└────────────────────────┬────────────────────────────────┘
-                         │
-            ┌────────────┴────────────┐
-            │     User Question        │
-            ▼                         ▼
-┌───────────────────┐      ┌──────────────────────┐
-│   Query Router     │      │  Structured Responder │
-│  (Intent detect)  │      │  (Anti-hallucination)  │
-└─────────┬─────────┘      └──────────┬─────────────┘
-          │                           │
-          ▼                           ▼
-┌─────────────────────────────────────────────────────────┐
-│              LLM LAYER (Groq / Gemini — Optional)       │
-│   Used ONLY for explanation; never for decisions        │
-└────────────────────────┬────────────────────────────────┘
-                         ▼
-              Engineer-readable answer
+    A -->|JSON records| B
+    A --> C
+    B --> C
+    Q --> R
+    C --> R
+    R --> S
+    S --> L
+    S --> O
+    L --> O
 ```
 
----
+## Data Layers
 
-## 📂 Data Layers (L1–L5)
+| Layer | Role | Input | Output | Contents |
+|---|---|---|---|---|
+| **L1** IFC Model | What is built | `.ifc` | `L1_ifc.json` | Element IDs, entity types, materials, properties (Width, Length, FireRating) |
+| **L2** Product Data | What it is | Excel / PDF | `L2_product.json` | System type, fire ratings, manufacturer constraints, compressive strength |
+| **L3** Process | How it is built | PDF / Excel | `L3_process.json` | Construction procedures used as RAG context |
+| **L4** Regulations | The authority | PDF | `L4_regulation.json` | Clauses with thresholds, element types and operators |
+| **L5** Requirements | The context | Excel / PDF | `L5_requirement.json` | Required fire ratings, scope, compliance priority |
 
-### L1 — IFC Model *(What is Built)*
-- **Input:** `.ifc` file
-- **Output:** `L1_ifc.json`
-- Extracts element IDs, entity types, materials, geometric properties (Width, Length, FireRating, etc.)
+An example L4 source is the Tamil Nadu Combined Development and Building Rules, 2019.
 
-### L2 — Product Data *(What It Is)*
-- **Input:** Manufacturer Excel or PDF
-- **Output:** `L2_product.json`
-- Contains system type, fire ratings, manufacturer constraints, compressive strength
+## Compliance Engine
 
-### L3 — Process Documents *(How It is Built)*
-- **Input:** Technical PDFs, Excel
-- **Output:** `L3_process.json`
-- Construction procedures used as supporting RAG context
+Located in `src/inference/compliance_engine.py`, the engine:
 
-### L4 — Regulations *(The Authority)*
-- **Input:** Building code PDFs (e.g., TN Combined Development & Building Rules 2019)
-- **Output:** `L4_regulation.json`
-- Structured clauses with numeric thresholds, element types, operators (≥, ≤, >)
+1. **Matches** L1 elements to L4 rules by `element_type_normalized`.
+2. **Merges** L2 product data to fill properties missing from L1.
+3. **Evaluates** numeric thresholds using `>=`, `<=`, `>` and `<`.
+4. **Assigns** a status: `COMPLIANT`, `NON_COMPLIANT` or `MISSING_PROPERTY`.
 
-### L5 — Project Requirements *(The Context)*
-- **Input:** Project Excel or PDF
-- **Output:** `L5_requirement.json`
-- Defines required fire ratings, scope, compliance priority
+Example record from `compliance_inference.json`:
 
----
-
-## ⚙️ Compliance Engine
-
-The deterministic engine (`src/inference/compliance_engine.py`) performs:
-
-1. **Element matching** — L1 elements matched against L4 rules by `element_type_normalized`
-2. **Property merging** — L2 product data fills gaps missing in L1 records
-3. **Numeric evaluation** — thresholds checked with operators (`>=`, `<=`, `>`, `<`)
-4. **Status assignment** — each element assigned `COMPLIANT`, `NON_COMPLIANT`, or `MISSING_PROPERTY`
-
-**Output format** (`compliance_inference.json`):
 ```json
 {
   "element_id": "1IwQbMyrr3zPxzRC_0XKuh",
@@ -128,166 +113,168 @@ The deterministic engine (`src/inference/compliance_engine.py`) performs:
 }
 ```
 
----
-
-## 🔍 RAG Pipeline
+## RAG Pipeline
 
 | Component | Technology |
 |---|---|
-| Vector Store | FAISS (local, no cloud) |
+| Vector store | FAISS (local) |
 | Embeddings | `sentence-transformers` |
-| LLM (optional) | Groq API (Llama 3) |
-| Query Routing | Custom intent detection |
-| Anti-hallucination | `StructuredResponder` layer |
+| LLM (optional) | Groq (Llama 3) or Gemini |
+| Query routing | Custom intent detection |
+| Hallucination control | `StructuredResponder` |
 
 ### Query Routing
 
-| Question Type | Example | Retrieved Sources |
+| Question type | Example | Sources |
 |---|---|---|
-| Compliance | *"Which walls fail fire safety?"* | `compliance_inference.json` |
-| Element info | *"What is the width of beams?"* | L1 + L2 chunks |
-| Regulations | *"What does clause 58 say?"* | L4 regulation chunks |
-| Product | *"Which products meet EI120?"* | L2 product chunks |
-| General | *"Explain TNRB 2019 setbacks"* | Full semantic RAG |
+| Compliance | "Which walls fail fire safety?" | `compliance_inference.json` |
+| Element information | "What is the width of beams?" | L1 and L2 |
+| Regulations | "What does clause 58 say?" | L4 |
+| Product | "Which products meet EI120?" | L2 |
+| General | "Explain TNCDBR 2019 setbacks" | Full semantic retrieval |
 
----
-
-## 🚀 Quick Start
+## Getting Started
 
 ### Prerequisites
-- Python 3.9+
-- A Groq API key (free tier) or Gemini API key
 
-### 1. Clone & install
+- Python 3.9 or later
+- Git
+- A Groq or Gemini API key (for LLM explanations)
+
+### Installation
+
 ```bash
 git clone https://github.com/Mounika-S-S/bim_rag.git
 cd bim_rag
 python -m venv venv
+```
+
+Activate the virtual environment:
+
+```bash
 venv\Scripts\activate        # Windows
+source venv/bin/activate     # macOS / Linux
+```
+
+Install dependencies:
+
+```bash
 pip install -r requirements.txt
 ```
 
-### 2. Configure environment
+### Configuration
+
 ```bash
-cp .env.example .env
-# Edit .env and add your GROQ_API_KEY or GEMINI_API_KEY
+cp .env.example .env         # Windows: copy .env.example .env
 ```
 
-### 3. Run the CLI
+Add your `GROQ_API_KEY` or `GEMINI_API_KEY` to `.env`. Do not commit this file.
+
+## Usage
+
+**Command line**
+
 ```bash
 python -m src.app
 ```
 
-### 4. Run the API server
+**API server**
+
 ```bash
 uvicorn src.api:app --reload --port 8000
 ```
 
-### 5. Run the frontend
+Interactive API docs are served by FastAPI at `http://localhost:8000/docs` by default.
+
+**Web frontend** (in a second terminal)
+
 ```bash
 cd frontend
-# Open index.html in a browser or serve with live-server
+python -m http.server 5500
 ```
 
----
+Then open `http://localhost:5500`.
 
-## 🖥️ API Reference
+**Typical workflow:** create a project → upload L1–L5 files → run inference → build the vector store → ask questions.
+
+## API Reference
 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/ping` | Health check |
-| `GET` | `/projects` | List all projects |
-| `POST` | `/projects` | Create a new project |
-| `POST` | `/upload` | Upload and parse a layer file (L1–L5) |
-| `POST` | `/run-inference` | Run compliance engine |
-| `POST` | `/build-vector-store` | Embed all records into FAISS |
+| `GET` | `/projects` | List projects |
+| `POST` | `/projects` | Create a project |
+| `POST` | `/upload` | Upload and parse a layer file |
+| `POST` | `/run-inference` | Run the compliance engine |
+| `POST` | `/build-vector-store` | Embed records into FAISS |
 | `POST` | `/query` | Ask a compliance question |
-| `POST` | `/feedback` | Submit rating on an answer |
-| `POST` | `/history/clear` | Clear chat session history |
-| `DELETE` | `/project` | Delete a project and all its data |
+| `POST` | `/feedback` | Rate an answer |
+| `POST` | `/history/clear` | Clear session history |
+| `DELETE` | `/project` | Delete a project and its data |
 
----
-
-## 📁 Project Structure
+## Project Structure
 
 ```
 bim_rag/
 ├── src/
-│   ├── app.py                  # CLI entry point & orchestration
-│   ├── api.py                  # FastAPI REST layer
-│   ├── core/                   # Schema, JSON storage, model manager
-│   ├── ingestion/              # IFC parser, L4 pipeline
-│   ├── l2/                     # Product data pipeline
-│   ├── l3/                     # Process document pipeline
-│   ├── l4/                     # Regulation clause segmenter
-│   ├── l5/                     # Requirements pipeline
-│   ├── inference/              # Deterministic compliance engine
-│   ├── rag/                    # Unified FAISS vector store
-│   ├── reasoning/              # LLM client, structured responder
-│   ├── retrieval/              # Query router, retriever
-│   ├── embedding/              # Embedding utilities
-│   ├── evaluation/             # RAGAS, BLEU, ROUGE metrics
-│   ├── finetuning/             # DB logger for feedback loop
-│   └── utils/                  # Shared helpers
+│   ├── app.py          # CLI entry point and orchestration
+│   ├── api.py          # FastAPI REST layer
+│   ├── core/           # Schema, JSON storage, model manager
+│   ├── ingestion/      # IFC parser, L4 pipeline
+│   ├── l2/             # Product data pipeline
+│   ├── l3/             # Process document pipeline
+│   ├── l4/             # Regulation clause segmenter
+│   ├── l5/             # Requirements pipeline
+│   ├── inference/      # Compliance engine
+│   ├── rag/            # Unified FAISS vector store
+│   ├── reasoning/      # LLM client, structured responder
+│   ├── retrieval/      # Query router, retriever
+│   ├── embedding/      # Embedding utilities
+│   ├── evaluation/     # RAGAS, BLEU, ROUGE metrics
+│   ├── finetuning/     # Feedback logging
+│   └── utils/          # Shared helpers
 ├── data/
-│   ├── processed/              # Per-project JSON records & FAISS index
-│   └── chat_history/           # Session chat logs
-├── frontend/                   # Web UI
-├── evaluation/                 # Evaluation scripts & reports
-├── notebooks/                  # Colab fine-tuning notebooks
-├── tests/                      # Unit & integration tests
+│   ├── processed/      # Per-project records and FAISS index
+│   └── chat_history/   # Session logs
+├── frontend/           # Web UI
+├── evaluation/         # Evaluation scripts and reports
+├── notebooks/          # Colab fine-tuning notebooks
+├── tests/              # Unit and integration tests
 ├── requirements.txt
 └── .env
 ```
 
----
+## Technology Stack
 
-## 🛠️ Technology Stack
-
-| Layer | Technology |
+| Area | Technology |
 |---|---|
-| IFC Parsing | `ifcopenshell` |
-| PDF Extraction | `pdfplumber`, `PyMuPDF`, `PyPDF2` |
-| Excel Parsing | `pandas`, `openpyxl` |
-| Vector Store | `faiss-cpu` |
-| Embeddings | `sentence-transformers` |
-| LLM API | `groq` (Llama 3) |
+| IFC parsing | `ifcopenshell` |
+| PDF extraction | `pdfplumber`, `PyMuPDF`, `PyPDF2` |
+| Excel parsing | `pandas`, `openpyxl` |
+| Retrieval | `faiss-cpu`, `sentence-transformers` |
+| LLM | `groq` (Llama 3), Gemini |
 | REST API | `fastapi`, `uvicorn` |
 | Evaluation | `ragas`, `rouge-score`, `nltk` |
-| Fuzzy Matching | `fuzzywuzzy` |
+| Fuzzy matching | `fuzzywuzzy` |
 
----
-
-## ✅ Current Status
+## Project Status
 
 | Feature | Status |
 |---|---|
-| IFC parsing (L1) | ✅ Complete |
-| Product ingestion (L2) | ✅ Complete |
-| Process ingestion (L3) | ✅ Complete |
-| Regulation parsing (L4) | ✅ Complete |
-| Requirements modeling (L5) | ✅ Complete |
+| L1–L5 ingestion | ✅ Complete |
 | Deterministic compliance engine | ✅ Complete |
 | FAISS vector store | ✅ Complete |
-| Structured anti-hallucination responder | ✅ Complete |
-| FastAPI REST layer | ✅ Complete |
-| Web frontend | ✅ Complete |
-| Chat history & sessions | ✅ Complete |
-| Feedback logging for fine-tuning | ✅ Complete |
+| Structured responder | ✅ Complete |
+| REST API and web frontend | ✅ Complete |
+| Chat history and sessions | ✅ Complete |
+| Feedback logging | ✅ Complete |
 | RAGAS / BLEU / ROUGE evaluation | ✅ Complete |
-| LLM fine-tuning pipeline (Colab) | ⏳ In Progress |
+| LLM fine-tuning pipeline (Colab) | ⏳ In progress |
 
----
+## Disclaimer
 
-## 👥 Intended Users
+This tool supports compliance review and does not replace verification by a qualified professional or approval by the relevant authority.
 
-- **BIM Engineers** verifying model compliance before submission
-- **Fire Safety Reviewers** checking against building codes
-- **Compliance Teams** conducting regulatory audits
-- **Digital Construction Teams** integrating AI reasoning into BIM workflows
+## License
 
----
-
-## 📄 License
-
-This project is for academic and research purposes. See `LICENSE` for details.
+For academic and research purposes. See `LICENSE` for details.
